@@ -20,6 +20,12 @@ DIAS_ATRAS = 30
 
 # 1. Términos de búsqueda
 TERMINOS = [
+    "admision",
+    "recepcionista",
+    "clinica",
+    "hospital",
+    "dental",
+    "secretaria medica",
     "admision clinica",
     "admision hospital",
     "atencion al paciente",
@@ -44,7 +50,7 @@ PALABRAS_EXCLUIDAS = [
     "asistente ejecutivo", "executive assistant", "conductor", "chofer",
     "mantenimiento", "cocinero", "camarero", "terapeuta", "logopeda",
     "cirujano", "anestesista", "hotel", "resort", "hostel", "turismo",
-    "barcelo", "barceló", "meliá", "melia", "nh hoteles", "occidental"
+    "barcelo", "barceló", "meliá", "melia", "nh hoteles", "occidental", "hospitality"
 ]
 
 # 3. Roles administrativos / admisión permitidos en el título
@@ -56,7 +62,7 @@ ROLES_PERMITIDOS = [
 
 # 4. Sector salud obligatorio (palabra completa para evitar falsos positivos)
 PATRON_SALUD = re.compile(
-    r"\b(clínic\w*|clinic\w*|hospital\w*|salud|sanitari\w*|médic\w*|medic\w*|"
+    r"\b(clínic\w*|clinic\w*|hospital(?:es|ari\w*)?|salud|sanitari\w*|médic\w*|medic\w*|"
     r"dental\w*|paciente\w*|quirón\w*|quiron\w*|vithas|hla|hm|sanitas|adeslas|"
     r"asisa|dkv|vitaldent|vivanta|baviera|miranza|dorsia|oftalmol\w*|cardiol\w*|"
     r"hemodinam\w*|radiolog\w*|policlínic\w*|policlinic\w*|fisioterap\w*|"

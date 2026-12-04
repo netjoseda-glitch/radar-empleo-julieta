@@ -23,11 +23,25 @@ TERMINOS = [
     "coordinador pacientes"
 ]
 
-# 2. Búsquedas X-Ray para InfoJobs, Infoempleo, ETTs y Hospitales privados
+# 2. Rastreo X-Ray dividido en bloques para no saturar el buscador
 CONSULTAS_XRAY = [
-    '(site:infojobs.net OR site:infoempleo.com) ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    # Portales grandes de España
+    '(site:infojobs.net OR site:infoempleo.com OR site:jobtoday.com OR site:trabajos.com) ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    '(site:es.jooble.org OR site:es.talent.com OR site:computrabajo.es OR site:empleate.gob.es OR site:imfe.malaga.eu) ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    
+    # ETTs bloque 1
     '(site:randstad.es OR site:adecco.es OR site:synergie.es OR site:eurofirms.com OR site:manpower.es) ("admisión" OR "paciente" OR "clínica" OR "hospital" OR "sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    '(site:quironsalud.es OR site:vithas.es OR site:hmhospitales.com OR site:grupohla.com OR site:sanitas.es) ("admisión" OR "administrativo" OR "recepción" OR "paciente") ("Málaga" OR "Torremolinos" OR "Benalmádena")'
+    # ETTs bloque 2
+    '(site:nortempo.com OR site:es.gigroup.com OR site:imancorp.es OR site:temporing.es OR site:grupo-crit.com) ("admisión" OR "paciente" OR "clínica" OR "hospital" OR "sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    # ETTs bloque 3
+    '(site:eulen.com OR site:faster.es OR site:grupoconstant.com OR site:marlex.net OR site:pagepersonnel.es OR site:hays.es) ("admisión" OR "paciente" OR "clínica" OR "hospital" OR "sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    
+    # Hospitales privados de Málaga
+    '(site:quironsalud.es OR site:vithas.es OR site:hmhospitales.com OR site:grupohla.com OR site:hospiten.com) ("admisión" OR "administrativo" OR "recepción" OR "paciente") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    # Cadenas dentales, oftalmología y estética
+    '(site:sanitas.es OR site:adeslasdental.es OR site:vitaldent.com OR site:vivanta.es OR site:clinicabaviera.com OR site:miranza.es OR site:dorsia.es) ("admisión" OR "recepción" OR "recepcionista" OR "paciente" OR "administrativo") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
+    # Laboratorios de análisis clínicos
+    '(site:synlab.es OR site:laboratorioechevarne.com OR site:megalab.es) ("recepción" OR "administrativo" OR "admisión" OR "paciente") ("Málaga" OR "Torremolinos" OR "Benalmádena")'
 ]
 
 # 3. Puestos que se descartan siempre si aparecen en el título
@@ -56,11 +70,12 @@ ROLES_PERMITIDOS = [
 SECTOR_SALUD = [
     "clínic", "clinic", "hospital", "salud", "sanitari", "médic", "medic",
     "dental", "paciente", "quirón", "quiron", "vithas", "hla", "hm ",
-    "sanitas", "adeslas", "asisa", "dkv", "vitaldent", "baviera", "miranza",
-    "dorsia", "oftalmol", "cardiol", "hemodinam", "radiolog", "diagnóstic",
-    "diagnostic", "policlínic", "policlinic", "centro médico", "centro medico",
-    "estética", "estetica", "fisioterap", "podolog", "mutua", "aseguradora",
-    "hospiten", "synlab", "echevarne", "residencia", "sociosanitari"
+    "sanitas", "adeslas", "asisa", "dkv", "vitaldent", "vivanta", "baviera",
+    "miranza", "dorsia", "oftalmol", "cardiol", "hemodinam", "radiolog",
+    "diagnóstic", "diagnostic", "policlínic", "policlinic", "centro médico",
+    "centro medico", "estética", "estetica", "fisioterap", "podolog", "mutua",
+    "aseguradora", "hospiten", "synlab", "echevarne", "megalab", "residencia",
+    "sociosanitari"
 ]
 
 # 6. Filtro geográfico estricto: Málaga capital, Torremolinos y Benalmádena
@@ -151,9 +166,9 @@ def buscar_con_jobspy():
 def buscar_en_portales_y_etts():
     resultados = []
     with DDGS() as ddgs:
-        for consulta in CONSULTAS_XRAY:
+        for i, consulta in enumerate(CONSULTAS_XRAY, 1):
             try:
-                print(f"[X-Ray] Rastreo en portales/ETTs/hospitales...")
+                print(f"[X-Ray {i}/{len(CONSULTAS_XRAY)}] Rastreo en portales/ETTs/hospitales...")
                 hits = ddgs.text(consulta, region="es-es", timelimit="w", max_results=15)
                 if hits:
                     for h in hits:
@@ -165,7 +180,6 @@ def buscar_en_portales_y_etts():
                             continue
 
                         dominio = urlparse(enlace).netloc.replace("www.", "")
-                        # Comprobamos zona usando el título + extracto
                         if es_oferta_valida(titulo, dominio, cuerpo, cuerpo):
                             resultados.append({
                                 "fecha": datetime.now().strftime("%d/%m/%Y"),
@@ -175,9 +189,9 @@ def buscar_en_portales_y_etts():
                                 "ubicacion": "Málaga / Costa",
                                 "enlace": enlace
                             })
-                time.sleep(2)
+                time.sleep(2.5)
             except Exception as e:
-                print(f"[X-Ray] Error en consulta: {e}")
+                print(f"[X-Ray {i}] Error en consulta: {e}")
     return resultados
 
 def enviar_email(nuevas_ofertas):

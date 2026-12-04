@@ -16,7 +16,7 @@ from jobspy import scrape_jobs
 # 30 = Último mes (para la primera barrida)
 # 3  = Últimas 72 horas (para dejarlo definitivo cada día)
 # ==============================================================================
-DIAS_ATRAS = 30
+DIAS_ATRAS = 3
 
 # 1. Términos de búsqueda
 TERMINOS = [

@@ -28,4 +28,5 @@ jobs:
           DESTINATARIO_EMAIL: ${{ secrets.DESTINATARIO_EMAIL }}
           GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
+          JOOBLE_API_KEY: ${{ secrets.JOOBLE_API_KEY }}
         run: python radar.py

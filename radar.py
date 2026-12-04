@@ -2,14 +2,23 @@ import os
 import json
 import time
 import smtplib
+import requests
+import xml.etree.ElementTree as ET
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote_plus
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import gspread
 from google.oauth2.service_account import Credentials
 from jobspy import scrape_jobs
 from duckduckgo_search import DDGS
+
+# ==============================================================================
+# CONTROL DE TIEMPO (SOLO TIENES QUE CAMBIAR ESTE NÚMERO)
+# 720 = Último mes (para la primera barrida)
+# 72  = Últimas 72 horas (para dejarlo definitivo cada día)
+# ==============================================================================
+HORAS_ATRAS = 720
 
 # 1. Términos para LinkedIn, Indeed, Glassdoor y Google Jobs
 TERMINOS = [
@@ -23,28 +32,22 @@ TERMINOS = [
     "coordinador pacientes"
 ]
 
-# 2. Rastreo X-Ray dividido en bloques para no saturar el buscador
-CONSULTAS_XRAY = [
-    # Portales grandes de España
-    '(site:infojobs.net OR site:infoempleo.com OR site:jobtoday.com OR site:trabajos.com) ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    '(site:es.jooble.org OR site:es.talent.com OR site:computrabajo.es OR site:empleate.gob.es OR site:imfe.malaga.eu) ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    
-    # ETTs bloque 1
-    '(site:randstad.es OR site:adecco.es OR site:synergie.es OR site:eurofirms.com OR site:manpower.es) ("admisión" OR "paciente" OR "clínica" OR "hospital" OR "sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    # ETTs bloque 2
-    '(site:nortempo.com OR site:es.gigroup.com OR site:imancorp.es OR site:temporing.es OR site:grupo-crit.com) ("admisión" OR "paciente" OR "clínica" OR "hospital" OR "sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    # ETTs bloque 3
-    '(site:eulen.com OR site:faster.es OR site:grupoconstant.com OR site:marlex.net OR site:pagepersonnel.es OR site:hays.es) ("admisión" OR "paciente" OR "clínica" OR "hospital" OR "sanitario") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    
-    # Hospitales privados de Málaga
-    '(site:quironsalud.es OR site:vithas.es OR site:hmhospitales.com OR site:grupohla.com OR site:hospiten.com) ("admisión" OR "administrativo" OR "recepción" OR "paciente") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    # Cadenas dentales, oftalmología y estética
-    '(site:sanitas.es OR site:adeslasdental.es OR site:vitaldent.com OR site:vivanta.es OR site:clinicabaviera.com OR site:miranza.es OR site:dorsia.es) ("admisión" OR "recepción" OR "recepcionista" OR "paciente" OR "administrativo") ("Málaga" OR "Torremolinos" OR "Benalmádena")',
-    # Laboratorios de análisis clínicos
-    '(site:synlab.es OR site:laboratorioechevarne.com OR site:megalab.es) ("recepción" OR "administrativo" OR "admisión" OR "paciente") ("Málaga" OR "Torremolinos" OR "Benalmádena")'
+# 2. Consultas cortas para Bing y DuckDuckGo (Portales, ETTs y Hospitales)
+CONSULTAS_WEB = [
+    'site:infojobs.net ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") Málaga',
+    'site:infoempleo.com ("admisión" OR "paciente" OR "recepcionista clínica" OR "administrativo sanitario") Málaga',
+    'site:jobtoday.com ("recepcionista clínica" OR "recepcionista dental" OR "admisión" OR "administrativo clínica") Málaga',
+    'site:es.jooble.org ("admisión clínica" OR "atención al paciente" OR "recepcionista dental") Málaga',
+    '(site:randstad.es OR site:adecco.es OR site:synergie.es) ("admisión" OR "clínica" OR "hospital" OR "sanitario") Málaga',
+    '(site:eurofirms.com OR site:manpower.es OR site:nortempo.com) ("admisión" OR "clínica" OR "hospital" OR "sanitario") Málaga',
+    '(site:es.gigroup.com OR site:imancorp.es OR site:temporing.es OR site:grupo-crit.com) ("clínica" OR "hospital" OR "paciente") Málaga',
+    '(site:eulen.com OR site:faster.es OR site:grupoconstant.com OR site:marlex.net) ("clínica" OR "hospital" OR "admisión") Málaga',
+    '(site:quironsalud.es OR site:vithas.es OR site:hmhospitales.com OR site:grupohla.com) ("admisión" OR "administrativo" OR "paciente") Málaga',
+    '(site:sanitas.es OR site:adeslasdental.es OR site:vitaldent.com OR site:vivanta.es OR site:clinicabaviera.com OR site:miranza.es OR site:dorsia.es) ("recepción" OR "paciente" OR "admisión") Málaga',
+    '(site:synlab.es OR site:laboratorioechevarne.com OR site:megalab.es OR site:imfe.malaga.eu) ("administrativo" OR "recepción" OR "admisión") Málaga'
 ]
 
-# 3. Puestos que se descartan siempre si aparecen en el título
+# 3. Puestos descartados siempre
 PALABRAS_EXCLUIDAS = [
     "dentista", "ortodoncia", "odontólog", "odontolog", "higienista",
     "enfermer", "médic", "medic", "fisioterap", "tcae", "gerocultor",
@@ -59,14 +62,14 @@ PALABRAS_EXCLUIDAS = [
     "terapeuta", "logopeda", "cirujano", "anestesista", "técnico de", "tecnico de"
 ]
 
-# 4. El título DEBE contener al menos una de estas raíces administrativas/pacientes
+# 4. Roles administrativos / admisión permitidos
 ROLES_PERMITIDOS = [
     "admisi", "recepci", "paciente", "administrativ", "coordinad",
     "secretari", "cita", "autorizaci", "facturaci", "atención al cliente",
     "atencion al cliente", "front desk"
 ]
 
-# 5. El título, empresa o descripción DEBE pertenecer al sector salud/clínicas
+# 5. Sector salud / clínicas obligatorio
 SECTOR_SALUD = [
     "clínic", "clinic", "hospital", "salud", "sanitari", "médic", "medic",
     "dental", "paciente", "quirón", "quiron", "vithas", "hla", "hm ",
@@ -138,8 +141,8 @@ def buscar_con_jobspy():
                 search_term=termino,
                 google_search_term=f"{termino} Malaga",
                 location="Málaga, España",
-                results_wanted=20,
-                hours_old=72,
+                results_wanted=25,
+                hours_old=HORAS_ATRAS,
                 country_indeed="Spain"
             )
             if jobs is not None and not jobs.empty:
@@ -163,13 +166,50 @@ def buscar_con_jobspy():
             print(f"[JobSpy] Error buscando '{termino}': {e}")
     return resultados
 
-def buscar_en_portales_y_etts():
+def buscar_en_bing_rss():
     resultados = []
+    # ez3 = último mes, ez2 = última semana
+    filtro_tiempo = "ez3" if HORAS_ATRAS > 168 else "ez2"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+
+    for i, consulta in enumerate(CONSULTAS_WEB, 1):
+        try:
+            print(f"[Bing {i}/{len(CONSULTAS_WEB)}] Buscando...")
+            url = f"https://www.bing.com/search?q={quote_plus(consulta)}&format=rss&setlang=es-ES&cc=ES&filters=ex1%3a%22{filtro_tiempo}%22"
+            resp = requests.get(url, headers=headers, timeout=15)
+            if resp.status_code == 200:
+                root = ET.fromstring(resp.content)
+                for item in root.findall(".//item"):
+                    titulo = (item.findtext("title") or "").strip()
+                    enlace = (item.findtext("link") or "").strip()
+                    desc = (item.findtext("description") or "").strip()
+
+                    if not enlace:
+                        continue
+
+                    dominio = urlparse(enlace).netloc.replace("www.", "")
+                    if es_oferta_valida(titulo, dominio, desc, desc):
+                        resultados.append({
+                            "fecha": datetime.now().strftime("%d/%m/%Y"),
+                            "puesto": titulo,
+                            "empresa": dominio,
+                            "portal": f"Bing ({dominio})",
+                            "ubicacion": "Málaga / Costa",
+                            "enlace": enlace
+                        })
+            time.sleep(1.5)
+        except Exception as e:
+            print(f"[Bing {i}] Error: {e}")
+    return resultados
+
+def buscar_en_duckduckgo():
+    resultados = []
+    timelimit = "m" if HORAS_ATRAS > 168 else "w"
     with DDGS() as ddgs:
-        for i, consulta in enumerate(CONSULTAS_XRAY, 1):
+        for i, consulta in enumerate(CONSULTAS_WEB, 1):
             try:
-                print(f"[X-Ray {i}/{len(CONSULTAS_XRAY)}] Rastreo en portales/ETTs/hospitales...")
-                hits = ddgs.text(consulta, region="es-es", timelimit="w", max_results=15)
+                print(f"[DDG {i}/{len(CONSULTAS_WEB)}] Buscando...")
+                hits = ddgs.text(consulta, region="es-es", timelimit=timelimit, max_results=12)
                 if hits:
                     for h in hits:
                         titulo = str(h.get("title", "")).strip()
@@ -185,19 +225,20 @@ def buscar_en_portales_y_etts():
                                 "fecha": datetime.now().strftime("%d/%m/%Y"),
                                 "puesto": titulo,
                                 "empresa": dominio,
-                                "portal": dominio,
+                                "portal": f"DDG ({dominio})",
                                 "ubicacion": "Málaga / Costa",
                                 "enlace": enlace
                             })
-                time.sleep(2.5)
+                time.sleep(2)
             except Exception as e:
-                print(f"[X-Ray {i}] Error en consulta: {e}")
+                print(f"[DDG {i}] Error: {e}")
     return resultados
 
 def enviar_email(nuevas_ofertas):
     remitente = os.environ["GMAIL_USER"]
     password = os.environ["GMAIL_APP_PASSWORD"]
     destinatario = os.environ["DESTINATARIO_EMAIL"]
+    sheet_url = f"https://docs.google.com/spreadsheets/d/{os.environ['SHEET_ID']}/edit"
 
     asunto = f"🩺 {len(nuevas_ofertas)} nuevas ofertas sanitarias en Málaga ({datetime.now().strftime('%d/%m')})"
 
@@ -221,8 +262,10 @@ def enviar_email(nuevas_ofertas):
     <body style="font-family:Arial, sans-serif; color:#222;">
         <h2>Buenos días Julieta, aquí tienes las ofertas nuevas de hoy:</h2>
         {filas_html}
-        <p style="font-size:12px; color:#777; margin-top:20px;">
-            Todas estas ofertas ya se han guardado automáticamente en tu hoja de Google Sheets.
+        <p style="margin-top:20px;">
+            <a href="{sheet_url}" style="display:inline-block; background:#0f9d58; color:#fff; padding:10px 16px; text-decoration:none; border-radius:5px; font-size:14px;">
+                Abrir hoja de seguimiento (Google Sheets)
+            </a>
         </p>
     </body>
     </html>
@@ -241,16 +284,32 @@ def enviar_email(nuevas_ofertas):
 
 def main():
     sheet = conectar_sheets()
-    enlaces_existentes = set(sheet.col_values(6))
+    filas_existentes = sheet.get_all_values()
 
-    ofertas_encontradas = buscar_con_jobspy() + buscar_en_portales_y_etts()
+    enlaces_existentes = set()
+    puestos_existentes = set()
+    for fila in filas_existentes[1:]:
+        if len(fila) >= 6:
+            enlaces_existentes.add(fila[5].strip())
+            puestos_existentes.add((fila[1].strip().lower(), fila[2].strip().lower()))
+
+    ofertas_encontradas = buscar_con_jobspy() + buscar_en_bing_rss() + buscar_en_duckduckgo()
     nuevas = []
-    vistos_hoy = set()
+    vistos_enlaces = set()
+    vistos_puestos = set()
 
     for o in ofertas_encontradas:
         url = o["enlace"]
-        if url not in enlaces_existentes and url not in vistos_hoy:
-            vistos_hoy.add(url)
+        clave_puesto = (o["puesto"].lower(), o["empresa"].lower())
+
+        if (
+            url not in enlaces_existentes
+            and url not in vistos_enlaces
+            and clave_puesto not in puestos_existentes
+            and clave_puesto not in vistos_puestos
+        ):
+            vistos_enlaces.add(url)
+            vistos_puestos.add(clave_puesto)
             nuevas.append(o)
 
     if nuevas:

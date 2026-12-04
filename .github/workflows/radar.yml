@@ -1,0 +1,31 @@
+name: Radar Diario de Empleo
+
+on:
+  schedule:
+    # Corre todos los días a las 08:00 UTC (09:00 en Málaga en invierno / 10:00 en verano)
+    - cron: '0 8 * * *'
+  workflow_dispatch: # Permite lanzarlo manualmente con un botón
+
+jobs:
+  buscar-ofertas:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar librerías
+        run: pip install -r requirements.txt
+
+      - name: Ejecutar Radar
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          DESTINATARIO_EMAIL: ${{ secrets.DESTINATARIO_EMAIL }}
+          GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+        run: python radar.py

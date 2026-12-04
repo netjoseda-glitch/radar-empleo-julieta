@@ -1,53 +1,37 @@
 import os
+import re
 import json
 import time
 import smtplib
 import requests
-import xml.etree.ElementTree as ET
-from datetime import datetime
-from urllib.parse import urlparse, quote_plus
+from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import gspread
 from google.oauth2.service_account import Credentials
 from jobspy import scrape_jobs
-from duckduckgo_search import DDGS
 
 # ==============================================================================
 # CONTROL DE TIEMPO (SOLO TIENES QUE CAMBIAR ESTE NÚMERO)
-# 720 = Último mes (para la primera barrida)
-# 72  = Últimas 72 horas (para dejarlo definitivo cada día)
+# 30 = Último mes (para la primera barrida)
+# 3  = Últimas 72 horas (para dejarlo definitivo cada día)
 # ==============================================================================
-HORAS_ATRAS = 720
+DIAS_ATRAS = 30
 
-# 1. Términos para LinkedIn, Indeed, Glassdoor y Google Jobs
+# 1. Términos de búsqueda
 TERMINOS = [
-    "admision hospital",
     "admision clinica",
+    "admision hospital",
     "atencion al paciente",
     "recepcionista clinica",
     "recepcionista dental",
     "administrativo sanitario",
+    "administrativo clinica",
     "secretaria medica",
     "coordinador pacientes"
 ]
 
-# 2. Consultas cortas para Bing y DuckDuckGo (Portales, ETTs y Hospitales)
-CONSULTAS_WEB = [
-    'site:infojobs.net ("admisión" OR "atención al paciente" OR "recepcionista clínica" OR "administrativo sanitario") Málaga',
-    'site:infoempleo.com ("admisión" OR "paciente" OR "recepcionista clínica" OR "administrativo sanitario") Málaga',
-    'site:jobtoday.com ("recepcionista clínica" OR "recepcionista dental" OR "admisión" OR "administrativo clínica") Málaga',
-    'site:es.jooble.org ("admisión clínica" OR "atención al paciente" OR "recepcionista dental") Málaga',
-    '(site:randstad.es OR site:adecco.es OR site:synergie.es) ("admisión" OR "clínica" OR "hospital" OR "sanitario") Málaga',
-    '(site:eurofirms.com OR site:manpower.es OR site:nortempo.com) ("admisión" OR "clínica" OR "hospital" OR "sanitario") Málaga',
-    '(site:es.gigroup.com OR site:imancorp.es OR site:temporing.es OR site:grupo-crit.com) ("clínica" OR "hospital" OR "paciente") Málaga',
-    '(site:eulen.com OR site:faster.es OR site:grupoconstant.com OR site:marlex.net) ("clínica" OR "hospital" OR "admisión") Málaga',
-    '(site:quironsalud.es OR site:vithas.es OR site:hmhospitales.com OR site:grupohla.com) ("admisión" OR "administrativo" OR "paciente") Málaga',
-    '(site:sanitas.es OR site:adeslasdental.es OR site:vitaldent.com OR site:vivanta.es OR site:clinicabaviera.com OR site:miranza.es OR site:dorsia.es) ("recepción" OR "paciente" OR "admisión") Málaga',
-    '(site:synlab.es OR site:laboratorioechevarne.com OR site:megalab.es OR site:imfe.malaga.eu) ("administrativo" OR "recepción" OR "admisión") Málaga'
-]
-
-# 3. Puestos descartados siempre
+# 2. Puestos o sectores descartados siempre
 PALABRAS_EXCLUIDAS = [
     "dentista", "ortodoncia", "odontólog", "odontolog", "higienista",
     "enfermer", "médic", "medic", "fisioterap", "tcae", "gerocultor",
@@ -55,33 +39,33 @@ PALABRAS_EXCLUIDAS = [
     "farmacéutic", "farmaceutic", "psicólog", "psicolog", "nutricion",
     "podólog", "podolog", "veterinari", "óptic", "optic", "rayos",
     "marketing", "health & safety", "prevención", "prevencion", "obra",
-    "compras", "contable", "comercial", "ventas", "hr ", "rrhh",
-    "recursos humanos", "trainee", "becario", "prácticas", "practicas",
-    "office manager", "asistente ejecutivo", "executive assistant",
-    "conductor", "chofer", "mantenimiento", "cocinero", "camarero",
-    "terapeuta", "logopeda", "cirujano", "anestesista", "técnico de", "tecnico de"
+    "compras", "contable", "comercial", "ventas", "rrhh", "recursos humanos",
+    "trainee", "becario", "prácticas", "practicas", "office manager",
+    "asistente ejecutivo", "executive assistant", "conductor", "chofer",
+    "mantenimiento", "cocinero", "camarero", "terapeuta", "logopeda",
+    "cirujano", "anestesista", "hotel", "resort", "hostel", "turismo",
+    "barcelo", "barceló", "meliá", "melia", "nh hoteles", "occidental"
 ]
 
-# 4. Roles administrativos / admisión permitidos
+# 3. Roles administrativos / admisión permitidos en el título
 ROLES_PERMITIDOS = [
     "admisi", "recepci", "paciente", "administrativ", "coordinad",
     "secretari", "cita", "autorizaci", "facturaci", "atención al cliente",
     "atencion al cliente", "front desk"
 ]
 
-# 5. Sector salud / clínicas obligatorio
-SECTOR_SALUD = [
-    "clínic", "clinic", "hospital", "salud", "sanitari", "médic", "medic",
-    "dental", "paciente", "quirón", "quiron", "vithas", "hla", "hm ",
-    "sanitas", "adeslas", "asisa", "dkv", "vitaldent", "vivanta", "baviera",
-    "miranza", "dorsia", "oftalmol", "cardiol", "hemodinam", "radiolog",
-    "diagnóstic", "diagnostic", "policlínic", "policlinic", "centro médico",
-    "centro medico", "estética", "estetica", "fisioterap", "podolog", "mutua",
-    "aseguradora", "hospiten", "synlab", "echevarne", "megalab", "residencia",
-    "sociosanitari"
-]
+# 4. Sector salud obligatorio (palabra completa para evitar falsos positivos)
+PATRON_SALUD = re.compile(
+    r"\b(clínic\w*|clinic\w*|hospital\w*|salud|sanitari\w*|médic\w*|medic\w*|"
+    r"dental\w*|paciente\w*|quirón\w*|quiron\w*|vithas|hla|hm|sanitas|adeslas|"
+    r"asisa|dkv|vitaldent|vivanta|baviera|miranza|dorsia|oftalmol\w*|cardiol\w*|"
+    r"hemodinam\w*|radiolog\w*|policlínic\w*|policlinic\w*|fisioterap\w*|"
+    r"podolog\w*|mutua\w*|aseguradora\w*|hospiten|synlab|echevarne|megalab|"
+    r"sociosanitari\w*)\b",
+    re.IGNORECASE
+)
 
-# 6. Filtro geográfico estricto: Málaga capital, Torremolinos y Benalmádena
+# 5. Filtro geográfico estricto: Málaga capital, Torremolinos y Benalmádena
 ZONAS_PERMITIDAS = [
     "málaga", "malaga", "torremolinos", "benalmádena", "benalmadena",
     "arroyo de la miel", "teatinos", "churriana"
@@ -115,37 +99,99 @@ def es_oferta_valida(titulo, empresa, ubicacion, descripcion):
         return False
 
     titulo_l = titulo.lower()
-    texto_completo = f"{titulo} {empresa} {descripcion}".lower()
+    empresa_l = str(empresa).lower()
+    texto_completo = f"{titulo} {empresa} {descripcion}"
 
     if not ubicacion_valida(ubicacion, titulo):
         return False
 
-    if any(p in titulo_l for p in PALABRAS_EXCLUIDAS):
+    if any(p in titulo_l or p in empresa_l for p in PALABRAS_EXCLUIDAS):
         return False
 
     if not any(r in titulo_l for r in ROLES_PERMITIDOS):
         return False
 
-    if not any(s in texto_completo for s in SECTOR_SALUD):
+    if not PATRON_SALUD.search(texto_completo):
         return False
 
     return True
 
-def buscar_con_jobspy():
+def buscar_en_jooble():
+    api_key = os.environ.get("JOOBLE_API_KEY", "").strip()
+    if not api_key:
+        print("[Jooble] Falta JOOBLE_API_KEY.")
+        return []
+
     resultados = []
+    total_brutos = 0
+    fecha_limite = datetime.now() - timedelta(days=DIAS_ATRAS)
+    url = f"https://es.jooble.org/api/{api_key}"
+
     for termino in TERMINOS:
         try:
-            print(f"[JobSpy] Buscando: {termino}...")
+            payload = {
+                "keywords": termino,
+                "location": "Málaga",
+                "radius": "25",
+                "page": "1"
+            }
+            resp = requests.post(url, json=payload, timeout=15)
+            if resp.status_code == 200:
+                jobs = resp.json().get("jobs", [])
+                total_brutos += len(jobs)
+                for j in jobs:
+                    # Filtrar por fecha si viene informada
+                    updated = str(j.get("updated", ""))[:10]
+                    if updated:
+                        try:
+                            fecha_oferta = datetime.strptime(updated, "%Y-%m-%d")
+                            if fecha_oferta < fecha_limite:
+                                continue
+                        except ValueError:
+                            pass
+
+                    titulo = str(j.get("title", "")).strip()
+                    empresa = str(j.get("company", "No especificada")).strip() or "No especificada"
+                    ubicacion = str(j.get("location", "Málaga")).strip()
+                    descripcion = str(j.get("snippet", "")).strip()
+                    enlace = str(j.get("link", "")).strip()
+                    fuente = str(j.get("source", "Jooble")).strip()
+
+                    if enlace and es_oferta_valida(titulo, empresa, ubicacion, descripcion):
+                        resultados.append({
+                            "fecha": datetime.now().strftime("%d/%m/%Y"),
+                            "puesto": titulo,
+                            "empresa": empresa,
+                            "portal": f"Jooble ({fuente})",
+                            "ubicacion": ubicacion,
+                            "enlace": enlace
+                        })
+            else:
+                print(f"[Jooble] Error HTTP {resp.status_code} para '{termino}'")
+            time.sleep(0.5)
+        except Exception as e:
+            print(f"[Jooble] Error buscando '{termino}': {e}")
+
+    print(f"[Jooble] Analizadas {total_brutos} ofertas brutas -> {len(resultados)} válidas.")
+    return resultados
+
+def buscar_en_indeed():
+    resultados = []
+    total_brutos = 0
+    horas = DIAS_ATRAS * 24
+
+    for termino in TERMINOS:
+        try:
             jobs = scrape_jobs(
-                site_name=["indeed", "linkedin", "glassdoor", "google"],
+                site_name=["indeed"],
                 search_term=termino,
-                google_search_term=f"{termino} Malaga",
                 location="Málaga, España",
                 results_wanted=25,
-                hours_old=HORAS_ATRAS,
+                hours_old=horas,
                 country_indeed="Spain"
             )
             if jobs is not None and not jobs.empty:
+                total_brutos += len(jobs)
                 for _, row in jobs.iterrows():
                     titulo = str(row.get("title", "")).strip()
                     empresa = str(row.get("company", "No especificada")).strip()
@@ -158,80 +204,14 @@ def buscar_con_jobspy():
                             "fecha": datetime.now().strftime("%d/%m/%Y"),
                             "puesto": titulo,
                             "empresa": empresa,
-                            "portal": str(row.get("site", "")).capitalize(),
+                            "portal": "Indeed",
                             "ubicacion": ubicacion,
                             "enlace": enlace
                         })
         except Exception as e:
-            print(f"[JobSpy] Error buscando '{termino}': {e}")
-    return resultados
+            print(f"[Indeed] Error buscando '{termino}': {e}")
 
-def buscar_en_bing_rss():
-    resultados = []
-    # ez3 = último mes, ez2 = última semana
-    filtro_tiempo = "ez3" if HORAS_ATRAS > 168 else "ez2"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-
-    for i, consulta in enumerate(CONSULTAS_WEB, 1):
-        try:
-            print(f"[Bing {i}/{len(CONSULTAS_WEB)}] Buscando...")
-            url = f"https://www.bing.com/search?q={quote_plus(consulta)}&format=rss&setlang=es-ES&cc=ES&filters=ex1%3a%22{filtro_tiempo}%22"
-            resp = requests.get(url, headers=headers, timeout=15)
-            if resp.status_code == 200:
-                root = ET.fromstring(resp.content)
-                for item in root.findall(".//item"):
-                    titulo = (item.findtext("title") or "").strip()
-                    enlace = (item.findtext("link") or "").strip()
-                    desc = (item.findtext("description") or "").strip()
-
-                    if not enlace:
-                        continue
-
-                    dominio = urlparse(enlace).netloc.replace("www.", "")
-                    if es_oferta_valida(titulo, dominio, desc, desc):
-                        resultados.append({
-                            "fecha": datetime.now().strftime("%d/%m/%Y"),
-                            "puesto": titulo,
-                            "empresa": dominio,
-                            "portal": f"Bing ({dominio})",
-                            "ubicacion": "Málaga / Costa",
-                            "enlace": enlace
-                        })
-            time.sleep(1.5)
-        except Exception as e:
-            print(f"[Bing {i}] Error: {e}")
-    return resultados
-
-def buscar_en_duckduckgo():
-    resultados = []
-    timelimit = "m" if HORAS_ATRAS > 168 else "w"
-    with DDGS() as ddgs:
-        for i, consulta in enumerate(CONSULTAS_WEB, 1):
-            try:
-                print(f"[DDG {i}/{len(CONSULTAS_WEB)}] Buscando...")
-                hits = ddgs.text(consulta, region="es-es", timelimit=timelimit, max_results=12)
-                if hits:
-                    for h in hits:
-                        titulo = str(h.get("title", "")).strip()
-                        enlace = str(h.get("href", "")).strip()
-                        cuerpo = str(h.get("body", "")).strip()
-
-                        if not enlace:
-                            continue
-
-                        dominio = urlparse(enlace).netloc.replace("www.", "")
-                        if es_oferta_valida(titulo, dominio, cuerpo, cuerpo):
-                            resultados.append({
-                                "fecha": datetime.now().strftime("%d/%m/%Y"),
-                                "puesto": titulo,
-                                "empresa": dominio,
-                                "portal": f"DDG ({dominio})",
-                                "ubicacion": "Málaga / Costa",
-                                "enlace": enlace
-                            })
-                time.sleep(2)
-            except Exception as e:
-                print(f"[DDG {i}] Error: {e}")
+    print(f"[Indeed] Analizadas {total_brutos} ofertas brutas -> {len(resultados)} válidas.")
     return resultados
 
 def enviar_email(nuevas_ofertas):
@@ -293,7 +273,7 @@ def main():
             enlaces_existentes.add(fila[5].strip())
             puestos_existentes.add((fila[1].strip().lower(), fila[2].strip().lower()))
 
-    ofertas_encontradas = buscar_con_jobspy() + buscar_en_bing_rss() + buscar_en_duckduckgo()
+    ofertas_encontradas = buscar_en_jooble() + buscar_en_indeed()
     nuevas = []
     vistos_enlaces = set()
     vistos_puestos = set()

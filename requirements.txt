@@ -2,3 +2,4 @@ python-jobspy
 gspread
 google-auth
 pandas
+duckduckgo-search
